@@ -178,10 +178,26 @@ def main():
         # First word of every caption is set visible at its start, then
         # given a small scale pulse, so a caption change never leaves a
         # blank frame (the old version only did this for caption 0).
+        # G0 cold-open fix (74 Gate 3, Hub decision option b, 2026-12-01):
+        # the first word appears at its measured onset t = word_starts[0],
+        # not at the group start. For a normal video t == start and the
+        # behaviour is unchanged. For a cold-open video t > start (the
+        # narration enters after 0.0s): the word must be HIDDEN before t --
+        # a bare tl.set at t cannot hide it, because the span defaults to
+        # visible (opacity 1) and the caption div is in its data-start
+        # window from 0.0. So when t > start, use fromTo (whose
+        # immediateRender hides the word at creation) so it fades in at
+        # its spoken time, like every other word.
         word_starts = cap.get("word_starts")
         for j in range(len(words)):
             t = float(word_starts[j]) if word_starts else start + j * stagger
-            if j == 0:
+            if j == 0 and t > start:
+                timeline_lines.append(
+                    f'      tl.fromTo("#c{i}w{j}", '
+                    f'{{opacity: 0, y: {y_from}, scale: {scale_from}}}, '
+                    f'{{opacity: 1, y: 0, scale: 1, duration: {dur}, ease: "{ease}"}}, {t:.2f});'
+                )
+            elif j == 0:
                 timeline_lines.append(
                     f'      tl.set("#c{i}w{j}", {{opacity: 1, y: 0, scale: 1}}, {start:.2f});'
                 )
