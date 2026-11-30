@@ -262,11 +262,26 @@ def check_g0(captions):
         return ["captions file must be a non-empty JSON list"]
     if float(captions[0]["start"]) != 0.0:
         bad.append("first caption must start at 0.0s (no slow opening)")
+    # G0 cold-open fix (74 Gate 3, Hub decision option b, 2026-12-01):
+    # the group's start stays 0.0 (the "no slow opening" rule is about
+    # the group), but the first word's pop time is its MEASURED onset
+    # (word_starts[0]), which for a cold-open video is after 0.0s (the
+    # narration enters later; 74's "He" is spoken at 6.52s). The old rule
+    # forced word_starts[0] == 0.0, which made the builder show the first
+    # word from frame 0, ~6.5s before it is spoken, duplicating the hook
+    # text. The pop time must still be a valid time inside the group.
     starts = captions[0].get("word_starts")
-    if starts and float(starts[0]) != 0.0:
-        bad.append(
-            "first caption's first word_starts entry must be 0.0 "
-            f"(first word visible on frame 0), got {float(starts[0]):.2f}")
+    if starts:
+        first = float(starts[0])
+        if first < 0.0:
+            bad.append(
+                "first caption's first word_starts entry must be >= 0.0 "
+                f"(measured onset), got {first:.2f}")
+        elif first >= float(captions[0]["end"]):
+            bad.append(
+                "first caption's first word_starts entry must be before "
+                f"the group's end ({float(captions[0]['end']):.2f}), "
+                f"got {first:.2f}")
     return bad
 
 
