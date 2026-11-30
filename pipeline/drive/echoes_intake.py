@@ -147,6 +147,18 @@ def main():
         download_file(service, by_name["hook_text.json"]["id"], dest)
         print(f"hook_text.json: {os.path.getsize(dest)} bytes")
 
+    # Rehook text: optional (74 Gate 4, 2026-12-01). When the staging
+    # folder holds a rehook_text.json (Director-plan rehook text, a
+    # locked Gate 0 element), the captions job injects it into the text
+    # caption layer as a second overlay; without it a GitHub render
+    # silently drops it (the pipeline had no mechanism for it before
+    # this fix — the captions renderer and the workflow already accept
+    # --rehook-text, but the intake must fetch the file first).
+    if "rehook_text.json" in by_name:
+        dest = os.path.join(args.out_dir, "rehook_text.json")
+        download_file(service, by_name["rehook_text.json"]["id"], dest)
+        print(f"rehook_text.json: {os.path.getsize(dest)} bytes")
+
     # Drone bed: optional. When the staging folder holds a
     # drone_bed.wav (a per-video drone bed, -43 LUFS, matched to the
     # video's topic — the Gate 4 drone-bed experiment), the intake
