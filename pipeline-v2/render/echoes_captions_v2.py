@@ -277,7 +277,8 @@ validate = validate_legacy
 
 
 def render_layer(build_script, captions_json, project_dir, variant_args,
-                 mix=None, date_cards_path=None, hook_text_path=None):
+                 mix=None, date_cards_path=None, hook_text_path=None,
+                 rehook_text_path=None):
     """Build one composition variant and render it at 24 fps.
 
     Returns the rendered mp4 path (project renders/captions-24fps.mp4).
@@ -286,6 +287,13 @@ def render_layer(build_script, captions_json, project_dir, variant_args,
     generated composition (both variants) before the render runs.
     When hook_text_path is given, the hook text is injected the same
     way (both variants).
+    When rehook_text_path is given, the rehook text is injected the
+    same way as the hook text (text layer only — like the hook text it
+    sits over dark footage and needs no plate). 74 Gate 4, 2026-12-01:
+    the rehook ("SOMEONE WAS CHASING HIM", 4.5-11.65s) is a second
+    overlay, rendered by hook_text.inject with css_class="rehooktext"
+    and track_index=201, at bottom_px 900 (centre area, clear above
+    the phrase captions at bottom 670).
     """
     composition = os.path.join(project_dir, "index.html")
     cmd = ["python3", build_script, captions_json, composition] + variant_args
@@ -318,6 +326,20 @@ def render_layer(build_script, captions_json, project_dir, variant_args,
         with open(composition, "w", encoding="utf-8") as f:
             f.write(html)
         print(f"injected hook text {hook[0]!r} into {composition}")
+    if rehook_text_path is not None:
+        try:
+            from . import hook_text
+        except ImportError:  # run as a plain script, not -m
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import hook_text
+        rehook = hook_text.load(rehook_text_path)
+        with open(composition, encoding="utf-8") as f:
+            html = f.read()
+        html = hook_text.inject(html, rehook,
+                                css_class="rehooktext", track_index=201)
+        with open(composition, "w", encoding="utf-8") as f:
+            f.write(html)
+        print(f"injected rehook text {rehook[0]!r} into {composition}")
     render_script = os.path.join(project_dir, "tools", "render_captions_24fps.sh")
     subprocess.run(["bash", render_script], check=True, cwd=project_dir)
     rendered = os.path.join(project_dir, "renders", "captions-24fps.mp4")
@@ -346,6 +368,11 @@ def main():
                         help="hook_text.json (optional): Director-plan "
                              "hook text injected into the caption layers "
                              "before the render; absent = no hook text")
+    parser.add_argument("--rehook-text", required=False, default=None,
+                        help="rehook_text.json (optional): Director-plan "
+                             "rehook text injected into the text caption "
+                             "layer before the render (74 Gate 4); absent "
+                             "= no rehook text")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
@@ -409,7 +436,8 @@ def main():
         # passed — the legacy builder rejects extra argv.
         rendered = render_layer(build, args.captions_json, project_dir, [],
                                 mix=None, date_cards_path=args.date_cards,
-                                hook_text_path=args.hook_text)
+                                hook_text_path=args.hook_text,
+                                rehook_text_path=args.rehook_text)
         os.replace(rendered, args.out)
         print(f"wrote {args.out} (legacy text layer)")
         plate_out = os.path.join(
