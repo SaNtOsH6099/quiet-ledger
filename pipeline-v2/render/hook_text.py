@@ -140,14 +140,22 @@ def load(path):
     return (text, start, end, size_px, bottom_px)
 
 
-def inject(html, hook):
-    """Return html with the hook text injected. Refuses to run twice.
+def inject(html, hook, css_class="hooktext", track_index=TRACK_INDEX):
+    """Return html with the hook text injected. Refuses to run twice
+    for the same class.
     Format-agnostic (Hormozi and legacy): the CSS anchor is the end
     of the <style> block, the div insertion is depth-counted from the
     last caption div, and the tweens go before the timeline
-    registration — all of which exist in both compositions."""
-    if "hooktext" in html:
-        raise ValueError("HTML already has a hook text — refusing to inject twice")
+    registration — all of which exist in both compositions.
+    Rehook support (74 Gate 4, 2026-12-01): the same injector renders
+    the rehook text ("SOMEONE WAS CHASING HIM", 4.5-11.65s) as a
+    second overlay, with css_class="rehooktext" and track_index=201.
+    The duplicate check is class-specific, so hook + rehook coexist;
+    the rehook's bottom_px (900) puts it in the centre area, clear
+    above the phrase captions (bottom 670, band y1090-1320)."""
+    if f'class="clip {css_class}"' in html:
+        raise ValueError(
+            f"HTML already has a {css_class} overlay — refusing to inject twice")
     if "font-family: 'Anton'" not in html:
         raise ValueError(
             "no Anton @font-face in the HTML — the hook text specifies "
@@ -168,7 +176,7 @@ def inject(html, hook):
     # block does not change rendering.)
     if plate_only:
         hook_css = (
-            "      .hooktext {\n"
+            f"      .{css_class} {{\n"
             "        position: absolute; left: 50px; width: 980px;\n"
             "        display: flex; flex-direction: column; align-items: center;\n"
             "        text-align: center;\n"
@@ -182,7 +190,7 @@ def inject(html, hook):
         )
     else:
         hook_css = (
-            "      .hooktext {\n"
+            f"      .{css_class} {{\n"
             "        position: absolute; left: 50px; width: 980px;\n"
             "        display: flex; flex-direction: column; align-items: center;\n"
             "        text-align: center;\n"
@@ -229,18 +237,18 @@ def inject(html, hook):
     size_str = f"{size_px:g}"
     bottom_str = f"{bottom_px:g}"
     div = (
-        f'      <div class="clip hooktext" id="hooktext" '
+        f'      <div class="clip {css_class}" id="{css_class}" '
         f'data-start="{start}" data-duration="{dur}" '
-        f'data-track-index="{TRACK_INDEX}" '
+        f'data-track-index="{track_index}" '
         f'style="font-size: {size_str}px; bottom: {bottom_str}px;">{text}</div>'
     )
     html = html[:div_end] + "\n" + div + html[div_end:]
 
     # 3. GSAP tweens, before the window.__timelines registration.
     tweens = [
-        f'      tl.fromTo("#hooktext", {{opacity: 0}}, '
+        f'      tl.fromTo("#{css_class}", {{opacity: 0}}, '
         f'{{opacity: 1, duration: {FADE}, ease: "power2.out"}}, {start:.2f});',
-        f'      tl.to("#hooktext", {{opacity: 0, duration: {FADE}}}, '
+        f'      tl.to("#{css_class}", {{opacity: 0, duration: {FADE}}}, '
         f'{end - FADE:.2f});',
     ]
     marker = '      window.__timelines = window.__timelines || {};'
@@ -248,20 +256,20 @@ def inject(html, hook):
     html = html[:idx] + "\n".join(tweens) + "\n" + html[idx:]
 
     # 4. Verify the injection.
-    if html.count('class="clip hooktext"') != 1:
-        raise ValueError("expected exactly 1 hook-text div")
+    if html.count(f'class="clip {css_class}"') != 1:
+        raise ValueError(f"expected exactly 1 {css_class} div")
     # The hook text must be a sibling of the caption divs inside #root,
     # NOT nested inside the last caption div (the nested_clip_never_visible
     # bug): no caption div may open after the hook-text div.
-    first_hook = html.index('class="clip hooktext"')
+    first_hook = html.index(f'class="clip {css_class}"')
     if 'class="clip caption"' in html[first_hook:]:
-        raise ValueError("hook text is nested inside a caption div — insertion point wrong")
-    if 'id="hooktext" data-start="' not in html:
-        raise ValueError("hook-text div missing")
-    if 'tl.fromTo("#hooktext"' not in html:
-        raise ValueError("hook-text fade-in missing")
-    if 'tl.to("#hooktext"' not in html:
-        raise ValueError("hook-text fade-out missing")
+        raise ValueError(f"{css_class} is nested inside a caption div — insertion point wrong")
+    if f'id="{css_class}" data-start="' not in html:
+        raise ValueError(f"{css_class} div missing")
+    if f'tl.fromTo("#{css_class}"' not in html:
+        raise ValueError(f"{css_class} fade-in missing")
+    if f'tl.to("#{css_class}"' not in html:
+        raise ValueError(f"{css_class} fade-out missing")
     if text not in html:
         raise ValueError("hook text missing")
     return html
