@@ -101,7 +101,13 @@ per-video Drive folder in quiet-ledger, fetched by echoes_intake.py):
                     still image plus a "kenburns" dict {"zoom0",
                     "zoom1", "cx0", "cy0", "cx1", "cy1"} — rendered on
                     the runner by kenburns_v2.py (lesson-50 clamp
-                    asserted); see the KEN BURNS note above.
+                    asserted); see the KEN BURNS note above. A segment
+                    may also carry "fade_in" / "fade_out" (seconds) — a
+                    dip to black across a boundary is a fade_out on the
+                    segment before it plus a fade_in on the one after
+                    (74 Gate 4 F1: the plan's dip at 41.20s was missing
+                    because the map had no transition field). The
+                    fade-out is timed so the last frame is fully black.
   --captions      captions-24fps.mp4 from echoes_captions.py (HyperFrames
                     karaoke, 1080x1920, 24 fps, black background, white
                     text, gold keywords)
@@ -385,6 +391,64 @@ def blur_fill_filter(width, height):
     )
 
 
+def apply_segment_fades(seg, out, nframes):
+    """Apply optional per-segment fade_in / fade_out (dip transitions).
+
+    Segment-map fields (seconds): "fade_in" fades the segment in from
+    black at its start; "fade_out" fades it out to black at its end.
+    A dip to black across a boundary is a fade_out on the segment
+    before the boundary plus a fade_in on the one after it (74 Gate 4
+    F1, 2026-12-01: the Director plan specified a dip at 41.20s but
+    the map carried no transition field and the assemble only hard-cut).
+
+    The fade-out is timed so the segment's LAST frame is fully black
+    (st = last-frame timestamp - fade_out); the naive st = dur -
+    fade_out leaves the last frame ~19% bright for a 0.3s fade, which
+    is not a dip. The fade-in starts at 0 (first frame pure black).
+    Frame count is unchanged (verified after the pass). Segments
+    without the fields are untouched.
+    """
+    fade_in = seg.get("fade_in")
+    fade_out = seg.get("fade_out")
+    if not fade_in and not fade_out:
+        return out
+    dur = nframes / 24.0
+    if fade_in is not None and not (0 < fade_in < dur):
+        raise SystemExit(
+            f"segment {seg['file']}: fade_in {fade_in} must be > 0 "
+            f"and < duration {dur:.3f}")
+    if fade_out is not None and not (0 < fade_out < dur):
+        raise SystemExit(
+            f"segment {seg['file']}: fade_out {fade_out} must be > 0 "
+            f"and < duration {dur:.3f}")
+    if (fade_in and fade_out and fade_in + fade_out >= dur):
+        raise SystemExit(
+            f"segment {seg['file']}: fade_in + fade_out must be < "
+            f"duration {dur:.3f}")
+    parts = []
+    if fade_in:
+        parts.append(f"fade=t=in:st=0:d={fade_in:.3f}")
+    if fade_out:
+        st = (nframes - 1) / 24.0 - fade_out
+        parts.append(f"fade=t=out:st={st:.3f}:d={fade_out:.3f}")
+    faded = out + ".faded.mp4"
+    run(["ffmpeg", "-y", "-v", "error", "-i", out,
+         "-vf", ",".join(parts),
+         "-frames:v", str(nframes),
+         "-r", "24", "-an",
+         "-c:v", "libx264", "-crf", "18", "-preset", "medium", faded])
+    got = probe_frames(faded)
+    if got != nframes:
+        raise SystemExit(
+            f"segment {seg['file']}: fade pass encoded {got} frames, "
+            f"expected {nframes} — frame pin failed")
+    os.replace(faded, out)
+    print(f"segment {seg['file']}: fade "
+          f"{'in ' + str(fade_in) + ' ' if fade_in else ''}"
+          f"{'out ' + str(fade_out) if fade_out else ''}")
+    return out
+
+
 def concat_segments(trimmed, out):
     """Join the encoded segments with the concat FILTER (re-encode).
 
@@ -506,6 +570,21 @@ def main():
                 raise SystemExit(
                     f"verify-only: segment {i} ({seg['file']}): "
                     f"bad duration {dur}")
+            # DIP TRANSITIONS (74 Gate 4 F1): optional fade_in /
+            # fade_out (seconds) must fit inside the segment.
+            fi, fo = seg.get("fade_in"), seg.get("fade_out")
+            if fi is not None and not (0 < fi < dur):
+                raise SystemExit(
+                    f"verify-only: segment {i} ({seg['file']}): "
+                    f"fade_in {fi} must be > 0 and < duration {dur:.3f}")
+            if fo is not None and not (0 < fo < dur):
+                raise SystemExit(
+                    f"verify-only: segment {i} ({seg['file']}): "
+                    f"fade_out {fo} must be > 0 and < duration {dur:.3f}")
+            if fi and fo and fi + fo >= dur:
+                raise SystemExit(
+                    f"verify-only: segment {i} ({seg['file']}): "
+                    f"fade_in + fade_out must be < duration {dur:.3f}")
             concat_frames += max(1, round(dur * 24))
             if seg.get("kenburns") is not None:
                 # KEN BURNS (SOLVED): validate the spec (keys + clamp)
@@ -617,6 +696,7 @@ def main():
                     f"{got} frames, expected {nframes} — frame pin failed")
             print(f"segment {i}: kenburns {seg['file']} {dur:.3f}s "
                   f"zoom {vals['zoom0']}->{vals['zoom1']}")
+            apply_segment_fades(seg, out, nframes)
             trimmed.append(out)
             continue
         if seg["file"].lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
@@ -636,6 +716,7 @@ def main():
                     f"segment {i} ({seg['file']}): still beat encoded "
                     f"{got} frames, expected {nframes} — frame pin failed")
             print(f"segment {i}: still beat {seg['file']} held {dur:.3f}s")
+            apply_segment_fades(seg, out, nframes)
             trimmed.append(out)
             continue
         info = probe(src)
@@ -670,6 +751,7 @@ def main():
                 f"segment {i} ({seg['file']}): encoded {got} frames, "
                 f"expected {expect} (clip {src_frames}f, window "
                 f"{nframes}f) — frame pin failed")
+        apply_segment_fades(seg, out, nframes)
         trimmed.append(out)
 
     silent = os.path.join(args.work_dir, "silent.mp4")
