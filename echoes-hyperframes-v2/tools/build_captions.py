@@ -191,11 +191,20 @@ def main():
         word_starts = cap.get("word_starts")
         for j in range(len(words)):
             t = float(word_starts[j]) if word_starts else start + j * stagger
+            # LAST-WORD FADE-IN (74 Gate 4 N2, 2026-12-01): the group's
+            # exit fade starts at end - 0.12. A word that pops within
+            # dur of the exit never reaches full opacity — its 0.28s
+            # fade-in is cut short by the exit (74's HEAD popped at
+            # 79.22, 0.24s before the group end, and stalled at ~70%
+            # opacity, peak 179 vs 255). Cap the fade-in so it
+            # completes before the exit starts. Words that pop well
+            # before the exit are unaffected (dur_w == dur).
+            dur_w = min(dur, max(0.05, end - 0.12 - t))
             if j == 0 and t > start:
                 timeline_lines.append(
                     f'      tl.fromTo("#c{i}w{j}", '
                     f'{{opacity: 0, y: {y_from}, scale: {scale_from}}}, '
-                    f'{{opacity: 1, y: 0, scale: 1, duration: {dur}, ease: "{ease}"}}, {t:.2f});'
+                    f'{{opacity: 1, y: 0, scale: 1, duration: {dur_w}, ease: "{ease}"}}, {t:.2f});'
                 )
             elif j == 0:
                 timeline_lines.append(
@@ -211,14 +220,14 @@ def main():
                 timeline_lines.append(
                     f'      tl.fromTo("#c{i}w{j}", '
                     f'{{opacity: 0, y: {y_from}, scale: {scale_from}}}, '
-                    f'{{opacity: 1, y: 0, scale: 1, duration: {dur}, ease: "{ease}"}}, {t:.2f});'
+                    f'{{opacity: 1, y: 0, scale: 1, duration: {dur_w}, ease: "{ease}"}}, {t:.2f});'
                 )
             if keyword and clean_word(words[j]).lower() == keyword and kw_scale > 1.0:
                 timeline_lines.append(
-                    f'      tl.to("#c{i}w{j}", {{scale: {kw_scale}, duration: 0.15, ease: "back.out(2)"}}, {t + dur:.2f});'
+                    f'      tl.to("#c{i}w{j}", {{scale: {kw_scale}, duration: 0.15, ease: "back.out(2)"}}, {t + dur_w:.2f});'
                 )
                 timeline_lines.append(
-                    f'      tl.to("#c{i}w{j}", {{scale: 1, duration: 0.18, ease: "power2.out"}}, {t + dur + 0.15:.2f});'
+                    f'      tl.to("#c{i}w{j}", {{scale: 1, duration: 0.18, ease: "power2.out"}}, {t + dur_w + 0.15:.2f});'
                 )
         # Fast exit at the end of the caption: a hard cut, not a long fade.
         timeline_lines.append(
