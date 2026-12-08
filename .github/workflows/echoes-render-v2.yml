@@ -121,17 +121,38 @@ jobs:
       - name: install Echoes tools
         run: python3 -m pip install -q -r requirements/echoes.txt
       - name: install ffmpeg (HyperFrames muxes frames with it)
-        timeout-minutes: 20
+        timeout-minutes: 30
         run: |
-          # apt-get update can hang on a slow mirror with no output —
-          # the v2 mini-test assemble job timed out here after 10 min.
-          # Retry up to 3 times; fail loudly only if all attempts fail.
+          # apt-get update/install can hang on a slow mirror with no
+          # output — runs 48092118122 + 48098782037 (2026-12-08) both
+          # died here at the step's 20-minute limit. The old retry
+          # loop never retried: the hanging apt-get itself never
+          # returned, so the whole budget burned on attempt 1.
+          # Each attempt is now capped with `timeout` so a hang dies
+          # fast and the loop actually retries; Acquire timeouts make
+          # apt fail fast instead of stalling; and if apt fails all
+          # 3 attempts we fall back to a static ffmpeg build, so the
+          # render no longer depends on the apt mirror at all.
           for i in 1 2 3; do
-            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg && break
-            echo "ffmpeg install attempt $i failed, retrying in 30s..."
+            if timeout 120 sudo apt-get update -qq \
+                 -o Acquire::http::Timeout=30 \
+                 -o Acquire::https::Timeout=30 -o Acquire::Retries=2 \
+               && timeout 120 sudo apt-get install -y -qq ffmpeg; then
+              break
+            fi
+            echo "ffmpeg install attempt $i failed or timed out, retrying in 30s..."
             sleep 30
           done
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            echo "apt install failed — falling back to static ffmpeg build..."
+            curl -fsSL --max-time 300 -o /tmp/ffmpeg-static.tar.xz \
+              https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz
+            tar -xJf /tmp/ffmpeg-static.tar.xz -C /tmp
+            sudo install -m 0755 /tmp/ffmpeg-*-amd64-static/ffmpeg /usr/local/bin/ffmpeg
+            sudo install -m 0755 /tmp/ffmpeg-*-amd64-static/ffprobe /usr/local/bin/ffprobe
+          fi
           ffmpeg -version | head -1
+          ffprobe -version | head -1
       - uses: actions/download-artifact@v4
         with:
           name: inputs
@@ -205,17 +226,38 @@ jobs:
         # segments on the runner — pinned to the prototype-proven pair.
         run: python3 -m pip install -q opencv-python-headless==5.1.0.95 numpy==2.5.5
       - name: install ffmpeg
-        timeout-minutes: 20
+        timeout-minutes: 30
         run: |
-          # apt-get update can hang on a slow mirror with no output —
-          # the v2 mini-test assemble job timed out here after 10 min.
-          # Retry up to 3 times; fail loudly only if all attempts fail.
+          # apt-get update/install can hang on a slow mirror with no
+          # output — runs 48092118122 + 48098782037 (2026-12-08) both
+          # died here at the step's 20-minute limit. The old retry
+          # loop never retried: the hanging apt-get itself never
+          # returned, so the whole budget burned on attempt 1.
+          # Each attempt is now capped with `timeout` so a hang dies
+          # fast and the loop actually retries; Acquire timeouts make
+          # apt fail fast instead of stalling; and if apt fails all
+          # 3 attempts we fall back to a static ffmpeg build, so the
+          # render no longer depends on the apt mirror at all.
           for i in 1 2 3; do
-            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg && break
-            echo "ffmpeg install attempt $i failed, retrying in 30s..."
+            if timeout 120 sudo apt-get update -qq \
+                 -o Acquire::http::Timeout=30 \
+                 -o Acquire::https::Timeout=30 -o Acquire::Retries=2 \
+               && timeout 120 sudo apt-get install -y -qq ffmpeg; then
+              break
+            fi
+            echo "ffmpeg install attempt $i failed or timed out, retrying in 30s..."
             sleep 30
           done
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            echo "apt install failed — falling back to static ffmpeg build..."
+            curl -fsSL --max-time 300 -o /tmp/ffmpeg-static.tar.xz \
+              https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz
+            tar -xJf /tmp/ffmpeg-static.tar.xz -C /tmp
+            sudo install -m 0755 /tmp/ffmpeg-*-amd64-static/ffmpeg /usr/local/bin/ffmpeg
+            sudo install -m 0755 /tmp/ffmpeg-*-amd64-static/ffprobe /usr/local/bin/ffprobe
+          fi
           ffmpeg -version | head -1
+          ffprobe -version | head -1
       - uses: actions/download-artifact@v4
         with:
           name: inputs
