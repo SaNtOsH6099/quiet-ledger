@@ -195,6 +195,7 @@ import sys
 # never fails on a machine without OpenCV.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kenburns_v2
+import cutouts_v2
 
 
 def run(cmd, **kw):
@@ -336,6 +337,27 @@ def mix_bed(narration, bed, duration, out):
         raise SystemExit(
             f"bed mix is {got:.2f}s, expected {duration:.2f}s — "
             f"the bed mix did not cover the video")
+    return out
+
+def mix_sfx(narration, sfx, duration, out):
+    """Mix a full-length SFX track under the narration (cutout method).
+
+    The track is built locally with each event on its narration
+    keyword frame and already levelled under the voice; amix
+    normalize=0, trimmed to the video duration. A track shorter
+    than the video is a staging defect — fail loudly.
+    """
+    sfx_dur = probe_audio_duration(sfx)
+    if sfx_dur < duration - 0.1:
+        raise SystemExit(
+            f"sfx track {sfx} is {sfx_dur:.2f}s, shorter than the "
+            f"video {duration:.2f}s — stage a full-length track")
+    run(["ffmpeg", "-y", "-v", "error",
+         "-i", narration, "-i", sfx,
+         "-filter_complex",
+         f"[1:a]atrim=0:{duration:.3f}[sfx];"
+         f"[0:a][sfx]amix=inputs=2:normalize=0[mix]",
+         "-map", "[mix]", "-c:a", "pcm_s16le", out])
     return out
 
 
@@ -503,6 +525,10 @@ def main():
                              "mixed under the narration at Gate 4, "
                              "trimmed to the video duration with a 2s "
                              "fade-out; omit for a voice-only render")
+    parser.add_argument("--sfx", required=False, default=None,
+                        help="SFX track wav (full-length, events timed "
+                             "to narration keywords): mixed under the "
+                             "narration with the bed; omit for no SFX")
     parser.add_argument("--out", required=True)
     parser.add_argument("--work-dir", default="work/assemble")
     parser.add_argument("--verify-only", action="store_true",
@@ -528,6 +554,8 @@ def main():
                          f"no plates file — omit the argument instead)")
     if args.bed and not os.path.exists(args.bed):
         raise SystemExit(f"--bed file not found: {args.bed}")
+    if args.sfx and not os.path.exists(args.sfx):
+        raise SystemExit(f"--sfx file not found: {args.sfx}")
 
     # The final encode writes to --out (usually out/<final>.mp4). When the
     # captions job is skipped there is no captions artifact download to
@@ -586,6 +614,23 @@ def main():
                     f"verify-only: segment {i} ({seg['file']}): "
                     f"fade_in + fade_out must be < duration {dur:.3f}")
             concat_frames += max(1, round(dur * 24))
+            if seg.get("cutouts") is not None:
+                try:
+                    layers = cutouts_v2.validate_cutouts_spec(seg["cutouts"])
+                except ValueError as e:
+                    raise SystemExit(
+                        f"verify-only: segment {i} ({seg['file']}): "
+                        f"invalid cutouts spec: {e}")
+                for layer in layers:
+                    lp = os.path.join(args.segments_dir, layer["file"])
+                    if not os.path.exists(lp):
+                        raise SystemExit(
+                            f"verify-only: segment {i}: cutout file "
+                            f"not found: {lp}")
+                print(f"verify-only: segment {i}: cutouts "
+                      f"{seg['file']} {dur:.3f}s "
+                      f"{len(layers)} layer(s)")
+                continue
             if seg.get("kenburns") is not None:
                 # KEN BURNS (SOLVED): validate the spec (keys + clamp)
                 # without rendering — the render happens on the runner.
@@ -666,6 +711,30 @@ def main():
         # FRAME-PIN: the encode's frame count is pinned, not left to
         # "-t" + fps boundary rounding (see module docstring).
         nframes = max(1, round(dur * 24))
+        if seg.get("cutouts") is not None or seg.get("text") is not None:
+            # CUTOUT LAYERS (2026-12-11): PIL compositor on the
+            # runner (cutouts_v2.py) — base still + eased alpha
+            # layers + optional text overlay, frame-exact
+            # state-swaps. SFX land on the same keyword frames via
+            # the staged sfx track (--sfx).
+            layers = (cutouts_v2.validate_cutouts_spec(seg["cutouts"])
+                      if seg.get("cutouts") else [])
+            kb = (kenburns_v2.validate_kenburns_spec(seg["kenburns"])
+                  if seg.get("kenburns") else None)
+            out = os.path.join(args.work_dir, f"seg{i:02d}.mp4")
+            cutouts_v2.render_cutout_segment(
+                src, layers, args.segments_dir, out, dur,
+                kenburns=kb, text=seg.get("text"))
+            got = probe_frames(out)
+            if got != nframes:
+                raise SystemExit(
+                    f"segment {i} ({seg['file']}): cutouts rendered "
+                    f"{got} frames, expected {nframes} — frame pin failed")
+            print(f"segment {i}: cutouts {seg['file']} {dur:.3f}s "
+                  f"{len(layers)} layer(s)")
+            apply_segment_fades(seg, out, nframes)
+            trimmed.append(out)
+            continue
         if seg.get("kenburns") is not None:
             # KEN BURNS (SOLVED 2026-11-19): render the move on the
             # runner with kenburns_v2.py (OpenCV subpixel warp — the
@@ -809,9 +878,14 @@ def main():
     # the mux command is byte-identical.
     audio_path = args.audio
     if args.bed:
-        audio_path = mix_bed(args.audio, args.bed, concat_dur,
+        audio_path = mix_bed(audio_path, args.bed, concat_dur,
                              os.path.join(args.work_dir, "mix_with_bed.wav"))
         print(f"drone bed mixed: {args.bed} under {args.audio} "
+              f"({concat_dur:.2f}s)")
+    if args.sfx:
+        audio_path = mix_sfx(audio_path, args.sfx, concat_dur,
+                             os.path.join(args.work_dir, "mix_with_sfx.wav"))
+        print(f"sfx mixed: {args.sfx} under narration "
               f"({concat_dur:.2f}s)")
     with_audio = os.path.join(args.work_dir, "with_audio.mp4")
     run(["ffmpeg", "-y", "-v", "error",
@@ -827,6 +901,7 @@ def main():
     # padded to the same length, no cloned frames anywhere.
     tailed = with_audio
     tailed_dur = probe(tailed)["duration"]
+    tailed_frames = int(round(tailed_dur * 24))
 
     composited = os.path.join(args.work_dir, "composite.mp4")
     if args.captions:
@@ -838,7 +913,6 @@ def main():
         # NOT take effect, and cloning the caption video's last frame
         # would freeze an already-faded caption anyway (the builder
         # fades the last group out over exit_dur at its end).
-        tailed_frames = int(round(tailed_dur * 24))
         last_full = last_full_opacity_frame(args.captions_json, args.captions)
         text_ext = os.path.join(args.work_dir, "text-extended.mp4")
         run(["ffmpeg", "-y", "-v", "error", "-i", args.captions,
