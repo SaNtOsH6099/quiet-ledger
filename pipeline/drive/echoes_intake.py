@@ -173,9 +173,23 @@ def main():
         download_file(service, by_name["drone_bed.wav"]["id"], dest)
         print(f"drone_bed.wav: {os.path.getsize(dest)} bytes")
 
+    # SFX track: optional (cutout method, 2026-12-11). Full-length
+    # sfx.wav with events on narration keyword frames; the dispatch
+    # `sfx` input names it for assemble, which fails loudly if the
+    # named file was not fetched. Cutout layer PNGs stage inside
+    # clips/ alongside the stills and are fetched with them.
+    if "sfx.wav" in by_name:
+        dest = os.path.join(args.out_dir, "sfx.wav")
+        download_file(service, by_name["sfx.wav"]["id"], dest)
+        print(f"sfx.wav: {os.path.getsize(dest)} bytes")
+
     seg_map = json.load(open(os.path.join(args.out_dir, "segment_map.json")))
     missing = [s["file"] for s in seg_map
                if not os.path.exists(os.path.join(clips_dir, s["file"]))]
+    for s in seg_map:
+        for layer in s.get("cutouts") or []:
+            if not os.path.exists(os.path.join(clips_dir, layer["file"])):
+                missing.append(layer["file"])
     if missing:
         raise SystemExit(f"segment map names clips that were not fetched: {missing}")
     print(f"intake OK: {len(clip_entries)} clips, {len(seg_map)} segments")
