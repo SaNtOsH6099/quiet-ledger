@@ -174,10 +174,15 @@ def render_cutout_segment(base_path, layers, segments_dir, out, dur,
                 x = round(v["x"] - spr.width / 2)
                 y = round(v["y"] - spr.height / 2)
                 if layer["shadow"]:
-                    sh = Image.new("RGBA", spr.size, (0, 0, 0, 0))
-                    sh.putalpha(spr.getchannel("A").point(
-                        lambda p: int(p * 0.35)))
-                    sh = sh.filter(ImageFilter.GaussianBlur(12))
+                    # Blur the alpha MASK only, then composite black
+                    # through it — blurring an RGBA black layer lets
+                    # Pillow bleed RGB and the shadow renders light
+                    # (runner mini-test 48835225307).
+                    mask = spr.getchannel("A").point(
+                        lambda p: int(p * 0.35)).filter(
+                        ImageFilter.GaussianBlur(12))
+                    sh = Image.new("RGBA", spr.size, (0, 0, 0, 255))
+                    sh.putalpha(mask)
                     frame.alpha_composite(sh, (x + 14, y + 22))
                 frame.alpha_composite(spr, (x, y))
             for tx in texts:
