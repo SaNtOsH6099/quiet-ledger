@@ -56,6 +56,11 @@ on:
         required: false
         type: string
         default: ""
+      sfx:
+        description: "SFX track filename in the staging folder (e.g. sfx.wav); empty = no SFX"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -224,7 +229,7 @@ jobs:
       - name: install Ken Burns renderer (OpenCV)
         # kenburns_v2.py (lesson 40 recipe, lesson 50 clamp) renders KB
         # segments on the runner — pinned to the prototype-proven pair.
-        run: python3 -m pip install -q opencv-python-headless==5.1.0.95 numpy==2.5.5
+        run: python3 -m pip install -q opencv-python-headless==5.1.0.95 numpy==2.5.5 pillow==11.0.0
       - name: install ffmpeg
         timeout-minutes: 30
         run: |
@@ -282,12 +287,18 @@ jobs:
           if [ -n "${{ inputs.bed }}" ]; then
             BED_ARG="--bed in/${{ inputs.bed }}"
           fi
+          echo "BED_ARG=$BED_ARG"
+          SFX_ARG=""
+          if [ -n "${{ inputs.sfx }}" ]; then
+            SFX_ARG="--sfx in/${{ inputs.sfx }}"
+          fi
+          echo "SFX_ARG=$SFX_ARG"
           if [ "${{ inputs.skip_captions }}" = "true" ]; then
             python3 -m pipeline-v2.render.echoes_assemble_v2 \
               --segments-dir in/clips \
               --segment-map in/segment_map.json \
               --audio in/narration_mix.wav \
-              $BED_ARG \
+              $BED_ARG $SFX_ARG \
               --out "out/${{ inputs.final_name }}.mp4"
           else
             # Hormozi captions produce a plates file alongside the text
@@ -304,7 +315,7 @@ jobs:
               $PLATES_ARG \
               --captions-json in/captions.json \
               --audio in/narration_mix.wav \
-              $BED_ARG \
+              $BED_ARG $SFX_ARG \
               --out "out/${{ inputs.final_name }}.mp4"
           fi
       - name: record size, duration, loudness
