@@ -303,7 +303,7 @@ def measure_loudness(path):
     return json.loads(m.group(0))
 
 
-def mix_bed(narration, bed, duration, out):
+def mix_bed(narration, bed, duration, out, fade=True):
     """Mix a drone bed under the narration (Gate 4, drone-bed experiment).
 
     The bed is trimmed to `duration` (the video/concat duration), faded
@@ -325,11 +325,12 @@ def mix_bed(narration, bed, duration, out):
             f"drone bed {bed} is {bed_dur:.2f}s, shorter than the video "
             f"{duration:.2f}s — stage a bed that covers the video")
     fade_start = duration - 2.0
+    bed_fade = f"afade=t=out:st={fade_start:.3f}:d=2" if fade else "anull"
     run(["ffmpeg", "-y", "-v", "error",
          "-i", narration, "-i", bed,
          "-filter_complex",
          f"[1:a]atrim=0:{duration:.3f},"
-         f"afade=t=out:st={fade_start:.3f}:d=2[bed];"
+         f"{bed_fade}[bed];"
          f"[0:a][bed]amix=inputs=2:normalize=0[mix]",
          "-map", "[mix]", "-c:a", "pcm_s16le", out])
     got = probe_audio_duration(out)
@@ -529,6 +530,12 @@ def main():
                         help="SFX track wav (full-length, events timed "
                              "to narration keywords): mixed under the "
                              "narration with the bed; omit for no SFX")
+    parser.add_argument("--fade", choices=["default", "none"],
+                        default="default",
+                        help="default: 0.5s tail fade to black + bed "
+                             "fade-out (normal videos); none: no tail "
+                             "fade and no bed fade, for perfect-loop "
+                             "videos whose last frame flows into frame 0")
     parser.add_argument("--out", required=True)
     parser.add_argument("--work-dir", default="work/assemble")
     parser.add_argument("--verify-only", action="store_true",
@@ -879,7 +886,8 @@ def main():
     audio_path = args.audio
     if args.bed:
         audio_path = mix_bed(audio_path, args.bed, concat_dur,
-                             os.path.join(args.work_dir, "mix_with_bed.wav"))
+                             os.path.join(args.work_dir, "mix_with_bed.wav"),
+                             fade=(args.fade != "none"))
         print(f"drone bed mixed: {args.bed} under {args.audio} "
               f"({concat_dur:.2f}s)")
     if args.sfx:
@@ -974,13 +982,19 @@ def main():
     # the base). Current local finish: brightness 0.06, vignette PI/7
     # (whole video, no tail exclusion — the 68 v1 lesson), hqdn3d
     # 4:4:6:6, unsharp 0.6, grain alls=7:allf=t+u.
+    # Perfect-loop renders (--fade none) skip the tail fade entirely:
+    # the last frame must flow into frame 0, a black dip confounds
+    # the loop. Default keeps the 0.5s fade ending on the LAST FRAME.
+    tail_fade = ("" if args.fade == "none" else
+                 f"fade=t=out:st={(tailed_frames - 1) / 24 - 0.5:.3f}:d=0.5,")
     video_filter = (
         "hqdn3d=4:4:6:6,eq=contrast=1.10:saturation=1.18:brightness=0.06,"
         "colorbalance=gs=-0.04:bs=0.06:rh=0.04:gh=0.01,"
         "unsharp=5:5:0.6:5:5:0.0,vignette=PI/7,"
         "noise=alls=7:allf=t+u,"
-        f"fade=t=out:st={(tailed_frames - 1) / 24 - 0.5:.3f}:d=0.5,format=yuv420p"  # last 0.5s of the VIDEO, ending on the LAST FRAME ((tailed_frames-1)/24): the old st=tailed_dur-0.5 ended the fade 1/24s past the last frame, so the last frame sat 8.3% into the fade and a bright last frame failed the luma assertion (66 Gate 4: luma 13.62)
+        f"{tail_fade}format=yuv420p"
     )
+    print(f"tail fade: {args.fade}")
     loudnorm = (
         "loudnorm=I=-23:TP=-2:LRA=11:"
         f"measured_I={measured['input_i']}:"
@@ -1020,7 +1034,10 @@ def main():
     # render must fail loudly here instead of shipping mid-fade.
     last_luma = last_frame_luma(args.out)
     print(f"last-frame mean RGB luma: {last_luma:.2f}")
-    if last_luma >= 10:
+    if args.fade == "none":
+        print("fade=none (perfect loop): last-frame luma assertion "
+              "skipped, final frame must stay visible")
+    elif last_luma >= 10:
         errors.append(f"last-frame luma {last_luma:.2f} >= 10 — "
                       "tail fade did not complete")
     if errors:
