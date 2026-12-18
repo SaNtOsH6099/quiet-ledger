@@ -61,6 +61,11 @@ on:
         required: false
         type: string
         default: ""
+      clip_audio:
+        description: "Natural clip audio: off = clips silent (default, old staging); on = clip audio ducked under narration, voices muted per segment flag"
+        required: false
+        type: string
+        default: "off"
       fade:
         description: "Tail fade: default = 0.5s fade to black (normal videos); none = no tail/bed fade (perfect-loop videos)"
         required: false
@@ -299,12 +304,13 @@ jobs:
           fi
           echo "SFX_ARG=$SFX_ARG"
           echo "FADE=${{ inputs.fade }}"
+          echo "CLIP_AUDIO=${{ inputs.clip_audio }}"
           if [ "${{ inputs.skip_captions }}" = "true" ]; then
             python3 -m pipeline-v2.render.echoes_assemble_v2 \
               --segments-dir in/clips \
               --segment-map in/segment_map.json \
               --audio in/narration_mix.wav \
-              $BED_ARG $SFX_ARG --fade "${{ inputs.fade }}" \
+              $BED_ARG $SFX_ARG --fade "${{ inputs.fade }}" --clip-audio "${{ inputs.clip_audio }}" \
               --out "out/${{ inputs.final_name }}.mp4"
           else
             # Hormozi captions produce a plates file alongside the text
@@ -321,7 +327,7 @@ jobs:
               $PLATES_ARG \
               --captions-json in/captions.json \
               --audio in/narration_mix.wav \
-              $BED_ARG $SFX_ARG --fade "${{ inputs.fade }}" \
+              $BED_ARG $SFX_ARG --fade "${{ inputs.fade }}" --clip-audio "${{ inputs.clip_audio }}" \
               --out "out/${{ inputs.final_name }}.mp4"
           fi
       - name: record size, duration, loudness
