@@ -361,6 +361,66 @@ def mix_sfx(narration, sfx, duration, out):
          "-map", "[mix]", "-c:a", "pcm_s16le", out])
     return out
 
+def has_audio_stream(path):
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a",
+         "-show_entries", "stream=index", "-of", "csv=p=0", path],
+        capture_output=True, text=True)
+    return bool(out.stdout.strip())
+
+
+def mix_clip_audio(narration, segments, segments_dir, duration, out):
+    """Mix natural clip audio under the narration (user, 2026-12-18).
+
+    Each mp4 segment's own audio is trimmed to the segment window,
+    delayed to the segment start, gained low (default 0.25, per-segment
+    clip_audio_gain overrides) so it ducks under the voice and rises
+    in pauses, with 40ms edge fades against clicks. A segment with
+    "clip_audio": false or "mute_clip_audio": true is muted — the
+    voice-check flag for clips whose audio carries speech/breathing.
+    Still/KB segments and clips with no audio stream are skipped and
+    logged. Library SFX stays for cutouts/hyperframes only.
+    """
+    chosen = []
+    for i, seg in enumerate(segments):
+        f = seg["file"]
+        if not f.lower().endswith((".mp4", ".mov", ".webm")):
+            continue
+        if seg.get("clip_audio") is False or seg.get("mute_clip_audio"):
+            print(f"clip-audio seg{i}: {f} MUTED by voice-check flag")
+            continue
+        src = os.path.join(segments_dir, f)
+        if not has_audio_stream(src):
+            print(f"clip-audio seg{i}: {f} has no audio stream, skipped")
+            continue
+        chosen.append((i, seg, src))
+    if not chosen:
+        print("clip-audio: no clip audio to mix")
+        return narration
+    inputs = ["-i", narration]
+    for _, _, src in chosen:
+        inputs += ["-i", src]
+    parts = []
+    labels = ["[0:a]"]
+    for k, (i, seg, src) in enumerate(chosen, start=1):
+        start = float(seg["start"]); dur = float(seg["end"]) - start
+        gain = float(seg.get("clip_audio_gain", 0.25))
+        delay = int(round(start * 1000))
+        fade_out_st = max(0.0, dur - 0.04)
+        parts.append(
+            f"[{k}:a]atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
+            f"aresample=48000,volume={gain:.3f},"
+            f"afade=t=in:st=0:d=0.04,afade=t=out:st={fade_out_st:.3f}:d=0.04,"
+            f"adelay={delay}:all=1,apad=whole_dur={duration:.3f}[ca{k}]")
+        labels.append(f"[ca{k}]")
+        print(f"clip-audio seg{i}: {seg['file']} {start:.2f}-{float(seg['end']):.2f}s gain {gain}")
+    parts.append("".join(labels) +
+                 f"amix=inputs={len(labels)}:normalize=0[mix]")
+    run(["ffmpeg", "-y", "-v", "error", *inputs,
+         "-filter_complex", ";".join(parts),
+         "-map", "[mix]", "-c:a", "pcm_s16le", out])
+    return out
+
 
 def last_frame_luma(path):
     """Mean RGB luma (Rec.601) of the final frame of a video file.
@@ -536,6 +596,13 @@ def main():
                              "fade-out (normal videos); none: no tail "
                              "fade and no bed fade, for perfect-loop "
                              "videos whose last frame flows into frame 0")
+    parser.add_argument("--clip-audio", choices=["off", "on"],
+                        default="off",
+                        help="on: keep natural clip audio ducked under "
+                             "narration (per-segment clip_audio false / "
+                             "mute_clip_audio mutes a voice-carrying "
+                             "clip); off (default): old behaviour, "
+                             "clips silent")
     parser.add_argument("--out", required=True)
     parser.add_argument("--work-dir", default="work/assemble")
     parser.add_argument("--verify-only", action="store_true",
@@ -705,6 +772,13 @@ def main():
                     f"verify-only: drone bed is {bed_dur:.2f}s, shorter "
                     f"than the video {concat_dur:.2f}s — stage a bed "
                     f"that covers the video")
+        if args.clip_audio == "on":
+            for i, seg in enumerate(segments):
+                if seg["file"].lower().endswith((".mp4", ".mov", ".webm")):
+                    muted = (seg.get("clip_audio") is False
+                             or seg.get("mute_clip_audio"))
+                    print(f"verify-only: clip-audio seg{i} {seg['file']} "
+                          f"{'MUTED (voice-check)' if muted else 'kept, ducked'}")
         print("verify-only: PASS")
         return 0
 
@@ -884,6 +958,11 @@ def main():
     # Without --bed, audio_path is the narration exactly as today —
     # the mux command is byte-identical.
     audio_path = args.audio
+    print(f"clip-audio: {args.clip_audio}")
+    if args.clip_audio == "on":
+        audio_path = mix_clip_audio(
+            audio_path, segments, args.segments_dir, concat_dur,
+            os.path.join(args.work_dir, "mix_with_clip_audio.wav"))
     if args.bed:
         audio_path = mix_bed(audio_path, args.bed, concat_dur,
                              os.path.join(args.work_dir, "mix_with_bed.wav"),
