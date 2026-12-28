@@ -1,0 +1,264 @@
+# echoes-render-v3: single-job no-residue render (user approved 2026-12-28).
+# Engine only on repo; inputs fetched from Drive staging, final returned
+# to Drive staging, ZERO inter-job artifacts. Generic run name: no video
+# title/topic in public metadata. Same inputs/behaviour as v2
+# (bed/sfx/clip_audio/fade/skip_captions; kinetic carried in captions.json).
+name: echoes-render-v3
+run-name: "Echoes render"
+
+on:
+  workflow_dispatch:
+    inputs:
+      video_id:
+        description: "Video id"
+        required: true
+        type: string
+      drive_folder_id:
+        description: "Per-video staging folder id"
+        required: true
+        type: string
+      video_title:
+        description: "Deprecated, ignored (kept for dispatch compatibility)"
+        required: false
+        type: string
+        default: ""
+      final_name:
+        description: "Final filename (no extension)"
+        required: true
+        type: string
+      skip_captions:
+        required: false
+        type: boolean
+        default: false
+      bed:
+        required: false
+        type: string
+        default: ""
+      sfx:
+        required: false
+        type: string
+        default: ""
+      clip_audio:
+        required: false
+        type: string
+        default: "off"
+      fade:
+        required: false
+        type: string
+        default: "default"
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    name: render
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: reject stdlib-shadowing filenames
+        run: python3 -m pipeline.tools.check_no_shadow
+      - name: install Drive tools
+        run: python3 -m pip install -q -r requirements/drive.txt
+      - name: fetch the locked inputs
+        id: intake
+        env:
+          DRIVE_OAUTH_JSON: ${{ secrets.DRIVE_OAUTH_JSON }}
+          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+        run: |
+          python3 -m pipeline.drive.echoes_intake \
+            --drive-folder-id "${{ inputs.drive_folder_id }}" \
+            --out-dir in/
+          echo "has_inputs=true" >> "$GITHUB_OUTPUT"
+      - name: install Echoes tools
+        run: python3 -m pip install -q -r requirements/echoes.txt
+      - name: install ffmpeg (HyperFrames muxes frames with it)
+        timeout-minutes: 30
+        run: |
+          # apt-get update/install can hang on a slow mirror with no
+          # output — runs 48092118122 + 48098782037 (2026-12-08) both
+          # died here at the step's 20-minute limit. The old retry
+          # loop never retried: the hanging apt-get itself never
+          # returned, so the whole budget burned on attempt 1.
+          # Each attempt is now capped with `timeout` so a hang dies
+          # fast and the loop actually retries; Acquire timeouts make
+          # apt fail fast instead of stalling; and if apt fails all
+          # 3 attempts we fall back to a static ffmpeg build, so the
+          # render no longer depends on the apt mirror at all.
+          for i in 1 2 3; do
+            if timeout 120 sudo apt-get update -qq \
+                 -o Acquire::http::Timeout=30 \
+                 -o Acquire::https::Timeout=30 -o Acquire::Retries=2 \
+               && timeout 120 sudo apt-get install -y -qq ffmpeg; then
+              break
+            fi
+            echo "ffmpeg install attempt $i failed or timed out, retrying in 30s..."
+            sleep 30
+          done
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            echo "apt install failed — falling back to static ffmpeg build..."
+            curl -fsSL --max-time 300 -o /tmp/ffmpeg-static.tar.xz \
+              https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz
+            tar -xJf /tmp/ffmpeg-static.tar.xz -C /tmp
+            sudo install -m 0755 /tmp/ffmpeg-*-amd64-static/ffmpeg /usr/local/bin/ffmpeg
+            sudo install -m 0755 /tmp/ffmpeg-*-amd64-static/ffprobe /usr/local/bin/ffprobe
+          fi
+          ffmpeg -version | head -1
+          ffprobe -version | head -1
+      - name: render the captions
+        if: ${{ !inputs.skip_captions }}
+        # echoes_captions_v2.py validates the captions JSON (incl.
+        # lesson-43 check 6), builds the composition from
+        # echoes-hyperframes-v2/tools/build_captions_hormozi.py (the
+        # SYNCED local builder, with the lesson-41 pause audit), and
+        # renders it at 24 fps with render_captions_24fps.sh.
+        # --mix is required: the audit runs on the locked narration
+        # mix (in/narration_mix.wav, fetched by intake) and a mistimed
+        # word fails the build here, not at Gate 3.
+        # --date-cards is optional: when the staging folder holds a
+        # date_cards.json (Director-plan date cards, a locked Gate 3
+        # element), the cards are injected into BOTH caption layers
+        # before the render; without it a GitHub render silently drops
+        # them (69 Gate 4). Videos without cards stage no such file
+        # and render exactly as before.
+        # --hook-text is optional: when the staging folder holds a
+        # hook_text.json (Director-plan hook text, a locked Gate 0
+        # element), the text is injected into BOTH caption layers
+        # before the render; without it a GitHub render silently drops
+        # it (63 Gate 4). Videos without a hook text stage no such file
+        # and render exactly as before.
+        # --rehook-text is optional (74 Gate 4, 2026-12-01): when the
+        # staging folder holds a rehook_text.json (Director-plan rehook
+        # text, a locked Gate 0 element), it is injected into the text
+        # caption layer as a second overlay; without it the render
+        # silently drops the rehook (the pipeline had no mechanism for
+        # it before this fix).
+        run: |
+          DC_ARG=""
+          if [ -f in/date_cards.json ]; then DC_ARG="--date-cards in/date_cards.json"; fi
+          HT_ARG=""
+          if [ -f in/hook_text.json ]; then HT_ARG="--hook-text in/hook_text.json"; fi
+          RH_ARG=""
+          if [ -f in/rehook_text.json ]; then RH_ARG="--rehook-text in/rehook_text.json"; fi
+          python3 -m pipeline-v2.render.echoes_captions_v2 \
+            --captions-json in/captions.json \
+            --project-dir echoes-hyperframes-v2 \
+            --mix in/narration_mix.wav \
+            $DC_ARG \
+            $HT_ARG \
+            $RH_ARG \
+            --out out/captions-24fps.mp4
+      - name: install Ken Burns renderer (OpenCV)
+        # kenburns_v2.py (lesson 40 recipe, lesson 50 clamp) renders KB
+        # segments on the runner — pinned to the prototype-proven pair.
+        run: python3 -m pip install -q opencv-python-headless==5.1.0.95 numpy==2.5.5 pillow==11.0.0
+      - name: assemble and finish
+        run: |
+          # out/ must exist before ffmpeg writes the final: in the
+          # captioned path the captions-artifact download creates it,
+          # but when skip_captions skips that download nothing does.
+          mkdir -p out
+          # Drone bed (Gate 4 experiment): the bed WAV is staged in
+          # the per-video folder (e.g. drone_bed.wav) and named by the
+          # `bed` dispatch input; empty (the default) = voice-only.
+          # The assemble script fails loudly if the named file is not
+          # in the staging folder.
+          BED_ARG=""
+          if [ -n "${{ inputs.bed }}" ]; then
+            BED_ARG="--bed in/${{ inputs.bed }}"
+          fi
+          echo "BED_ARG=$BED_ARG"
+          SFX_ARG=""
+          if [ -n "${{ inputs.sfx }}" ]; then
+            SFX_ARG="--sfx in/${{ inputs.sfx }}"
+          fi
+          echo "SFX_ARG=$SFX_ARG"
+          echo "FADE=${{ inputs.fade }}"
+          echo "CLIP_AUDIO=${{ inputs.clip_audio }}"
+          if [ "${{ inputs.skip_captions }}" = "true" ]; then
+            python3 -m pipeline-v2.render.echoes_assemble_v2 \
+              --segments-dir in/clips \
+              --segment-map in/segment_map.json \
+              --audio in/narration_mix.wav \
+              $BED_ARG $SFX_ARG --fade "${{ inputs.fade }}" --clip-audio "${{ inputs.clip_audio }}" \
+              --out "out/${{ inputs.final_name }}.mp4"
+          else
+            # Hormozi captions produce a plates file alongside the text
+            # layer; legacy captions do not — pass it only when it
+            # exists, so legacy renders keep working unchanged.
+            PLATES_ARG=""
+            if [ -f out/captions-plates-24fps.mp4 ]; then
+              PLATES_ARG="--captions-plates out/captions-plates-24fps.mp4"
+            fi
+            python3 -m pipeline-v2.render.echoes_assemble_v2 \
+              --segments-dir in/clips \
+              --segment-map in/segment_map.json \
+              --captions out/captions-24fps.mp4 \
+              $PLATES_ARG \
+              --captions-json in/captions.json \
+              --audio in/narration_mix.wav \
+              $BED_ARG $SFX_ARG --fade "${{ inputs.fade }}" --clip-audio "${{ inputs.clip_audio }}" \
+              --out "out/${{ inputs.final_name }}.mp4"
+          fi
+      - name: record size, duration, loudness
+        run: |
+          python3 - <<'PY'
+          import json, subprocess
+          out = subprocess.run(
+              ["ffprobe", "-v", "error", "-show_entries",
+               "stream=width,height,r_frame_rate",
+               "-show_entries", "format=duration,size",
+               "-of", "json", "out/${{ inputs.final_name }}.mp4"],
+              capture_output=True, text=True, check=True)
+          info = json.loads(out.stdout)
+          with open("out/render-report.json", "w") as f:
+              json.dump({
+                  "video_id": "${{ inputs.video_id }}",
+                  "final_name": "${{ inputs.final_name }}",
+                  "run_id": "${{ github.run_id }}",
+                  "format": info["format"],
+                  "streams": info["streams"],
+              }, f, indent=2)
+          print(json.dumps(info, indent=2))
+          PY
+      - name: upload final + timestamps back to staging
+        env:
+          DRIVE_OAUTH_JSON: ${{ secrets.DRIVE_OAUTH_JSON }}
+          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+        run: |
+          # The final returns to the SAME per-video staging folder in
+          # quiet-ledger, NOT to Echoes Drop. Transfer to Echoes Drop
+          # and clean-up of the staging folder are Hub steps, after
+          # local frame QA passes (see docs/ECHOES.md).
+          python3 - <<'PY'
+          import os, sys
+          sys.path.insert(0, "pipeline/drive")
+          import video_env as env
+          service = env.drive_service()
+          folder_id = "${{ inputs.drive_folder_id }}"
+          final = "out/${{ inputs.final_name }}.mp4"
+          rec = env.upload_file(service, folder_id, final,
+                                "${{ inputs.final_name }}.mp4")
+          print("final in staging:", rec.get("webViewLink"))
+          import glob
+          for ts in glob.glob("in/narration-timestamps_*.md"):
+              env.upload_file(service, folder_id, ts,
+                              os.path.basename(ts))
+          meta = env.load_meta(service, folder_id) or {}
+          meta.update({
+              "id": int("${{ inputs.video_id }}"),
+              "status": "rendered",
+              "final_name": "${{ inputs.final_name }}",
+              "render_run_id": "${{ github.run_id }}",
+              "final_link": rec.get("webViewLink"),
+          })
+          env.save_meta(service, folder_id, meta)
+          print("meta.json updated in staging folder")
+          PY

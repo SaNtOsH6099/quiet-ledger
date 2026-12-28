@@ -1,0 +1,4 @@
+# Everything, for local runs. The jobs install only the slice they need
+# (see drive.txt, echoes.txt) to keep each job light.
+-r base.txt
+-r drive.txt
