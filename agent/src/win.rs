@@ -470,7 +470,6 @@ impl AppState {
         self.agent = AgentState::Working;
         self.status_label = "THINKING".to_string();
         self.sync_targets();
-        thoughts::push(&format!("Processing: {}", truncate_chars(&q, 52)));
 
         let settings = self.settings.clone();
         let voice = settings.voice;
@@ -636,7 +635,6 @@ impl AppState {
                 self.open_expanded();
                 self.agent = AgentState::Listening;
                 self.status_label = "LISTENING".to_string();
-                thoughts::push("Hold-to-talk active");
             } else if !held && self.hotkey_held {
                 self.hotkey_held = false;
                 if !self.prompt.trim().is_empty() {
