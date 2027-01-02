@@ -12,7 +12,8 @@ Compression=lzma
 SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=lowest
-UninstallDisplayIcon={app}\raven.exe
+UninstallDisplayIcon={app}\raven.ico
+SetupIconFile=raven.ico
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop icon"; GroupDescription: "Additional icons:"; Flags: checkedonce
@@ -21,10 +22,11 @@ Name: "startup"; Description: "Start Raven when Windows starts"; GroupDescriptio
 [Files]
 Source: "raven.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "raven.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Raven"; Filename: "{app}\raven.exe"
-Name: "{autodesktop}\Raven"; Filename: "{app}\raven.exe"; Tasks: desktopicon
+Name: "{group}\Raven"; Filename: "{app}\raven.exe"; IconFilename: "{app}\raven.ico"
+Name: "{autodesktop}\Raven"; Filename: "{app}\raven.exe"; IconFilename: "{app}\raven.ico"; Tasks: desktopicon
 Name: "{userstartup}\Raven"; Filename: "{app}\raven.exe"; Tasks: startup
 
 [Run]
