@@ -193,12 +193,15 @@ pub fn handle(s: &Settings, command: &str, confirmed: bool) -> Outcome {
     // Confirmation ONLY for genuinely risky actions. Decision 2's noul
     // fires on harmless chat ("hello"), so it can never confirm alone:
     // local risky detection must agree.
-    let g = match decision2(s, command) {
+    // Instant path: chat and safe local commands never wait on Decision 2.
+    let g = if !local.confirm && local.route != "background" {
+        local
+    } else { match decision2(s, command) {
         Some(d) => Gate { route: local.route.clone(), risk: local.risk,
                           confirm: local.confirm && (d.confirm || d.risk >= 1.4),
                           confidence: d.confidence },
         None => local,
-    };
+    } };
     if s.confirm_risky && g.confirm && !confirmed {
         return Outcome::Confirm(command.to_string());
     }
