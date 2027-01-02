@@ -9,6 +9,7 @@ use std::process::Command as Proc;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[derive(Clone)]
 pub struct Settings {
     pub foreground_key: String,
     pub backup_key: String,
