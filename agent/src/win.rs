@@ -762,6 +762,10 @@ unsafe extern "system" fn main_wnd_proc(
             }
             0
         }
+        WM_RBUTTONUP => {
+            show_tray_menu(hwnd);
+            0
+        }
         WM_MOUSEMOVE => {
             let x = lo_word(lparam) as f32;
             let y = hi_word(lparam) as f32;
@@ -2266,7 +2270,7 @@ unsafe fn show_tray_menu(hwnd: HWND) {
     let s_open = wide("Open Raven");
     let s_settings = wide("Settings");
     let s_thoughts = wide("Toggle Thoughts");
-    let s_quit = wide("Quit");
+    let s_quit = wide("Kill Raven");
     AppendMenuW(menu, MF_STRING, MENU_OPEN, s_open.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_SETTINGS, s_settings.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_THOUGHTS, s_thoughts.as_ptr());
