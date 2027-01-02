@@ -489,6 +489,7 @@ impl AppState {
             Outcome::Reply(text) => {
                 self.pending_confirm = None;
                 self.pending_job = None;
+                if self.settings.voice { speak_reply(&text); }
                 self.reply_text = text;
                 self.agent = AgentState::Done;
                 self.status_label = "READY".to_string();
@@ -1009,6 +1010,22 @@ fn handle_click(st: &mut AppState, hit: HitId) {
     }
 }
 
+fn speak_reply(text: &str) {
+    // Instant Windows text-to-speech (SAPI), hidden window.
+    let clean: String = text.chars().filter(|c| *c != '\'' && *c != '"' && *c != '`').take(600).collect();
+    if clean.trim().is_empty() { return; }
+    std::thread::spawn(move || {
+        let script = format!("Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate=1; $s.Speak('{}')", clean);
+        let mut cmd = std::process::Command::new("powershell");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        }
+        let _ = cmd.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script]).output();
+    });
+}
+
 fn poll_background_and_thoughts() {
     APP.with(|cell| {
         if let Some(ref mut st) = *cell.borrow_mut() {
@@ -1439,7 +1456,7 @@ fn render_settings_content(g: *mut c_void, st: &mut AppState, px: f32, py: f32, 
     // iOS Toggles row
     let ty = py + 250.0;
     let col_w = (fw - 24.0) / 3.0;
-    let t1 = draw_toggle_card(g, lx, ty, col_w, 46.0, "Voice", st.voice_anim, st.hover == HitId::VoiceToggle);
+    let t1 = draw_toggle_card(g, lx, ty, col_w, 46.0, "Voice replies", st.voice_anim, st.hover == HitId::VoiceToggle);
     let t2 = draw_toggle_card(g, lx + col_w + 12.0, ty, col_w, 46.0, "Thoughts", st.thoughts_anim, st.hover == HitId::ThoughtsToggle);
     let t3 = draw_toggle_card(g, lx + (col_w + 12.0) * 2.0, ty, col_w, 46.0, "Confirm Risky", st.confirm_anim, st.hover == HitId::ConfirmToggle);
     st.hits.push(HitRect { id: HitId::VoiceToggle, rect: t1 });
