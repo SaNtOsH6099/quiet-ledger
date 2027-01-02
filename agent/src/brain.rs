@@ -165,7 +165,7 @@ fn direct_answer(s: &Settings, command: &str) -> String {
     }
     let body = format!(r#"{{"contents":[{{"parts":[{{"text":"You are Raven, a concise personal agent. Answer briefly: {}"}}]}}]}}"#,
         json_escape(command));
-    let url = format!("https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent?key={}", s.foreground_key);
+    let url = format!("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key={}", s.foreground_key);
     match https_post(&url, &body, 60) {
         Ok(resp) => { let t = extract_text(&resp);
                       if !t.is_empty() { t }
