@@ -190,9 +190,13 @@ pub fn handle(s: &Settings, command: &str, confirmed: bool) -> Outcome {
     let command = command.trim();
     if command.is_empty() { return Outcome::Reply("Say something and I will act.".into()); }
     let local = local_gate(command);
+    // Confirmation ONLY for genuinely risky actions. Decision 2's noul
+    // fires on harmless chat ("hello"), so it can never confirm alone:
+    // local risky detection must agree.
     let g = match decision2(s, command) {
-        Some(d) => Gate { route: local.route.clone(), risk: d.risk.max(local.risk),
-                          confirm: d.confirm || local.confirm, confidence: d.confidence },
+        Some(d) => Gate { route: local.route.clone(), risk: local.risk,
+                          confirm: local.confirm && (d.confirm || d.risk >= 1.4),
+                          confidence: d.confidence },
         None => local,
     };
     if s.confirm_risky && g.confirm && !confirmed {
