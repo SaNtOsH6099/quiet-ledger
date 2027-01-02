@@ -1,0 +1,26 @@
+name: raven-build
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Raven
+        working-directory: agent
+        run: |
+          cargo test --release
+          cargo build --release
+          copy target\release\raven.exe raven.exe
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Build installer
+        working-directory: agent
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raven-exe
+          path: |
+            agent/raven.exe
+            agent/RavenSetup.exe
+          retention-days: 1
