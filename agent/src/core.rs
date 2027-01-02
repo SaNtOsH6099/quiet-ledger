@@ -11,7 +11,16 @@ pub fn gate(command: &str) -> Gate {
     let c = command.to_lowercase();
     let c = c.trim();
     if c.is_empty() { return Gate{route:"chat".into(),risk:0.0,confirm:false,confidence:0.99}; }
-    let risky = RISKY.iter().filter(|w| c.contains(**w)).count() as f32;
+    // Risky only as the action itself: "note buy milk" / "what is a password"
+    // must not confirm. Action = starts with risky verb, or "please <verb>".
+    let action = c.strip_prefix("please ").unwrap_or(c);
+    let risky = if action.starts_with("note ") || action.starts_with("calculate ")
+        || action.starts_with("what") || action.starts_with("how")
+        || action.starts_with("explain") || action.starts_with("translate") {
+        0.0
+    } else {
+        RISKY.iter().filter(|w| action.starts_with(**w)).count() as f32
+    };
     let safe = SAFE.iter().filter(|w| c.contains(**w)).count();
     let risk = (risky * 1.4 + if safe == 0 { 0.3 } else { 0.0 }).min(3.0);
     let route = if ["research","render","batch","analyse","analyze","write a script"].iter().any(|w| c.contains(w)) {
