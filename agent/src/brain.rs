@@ -247,13 +247,26 @@ pub fn handle(s: &Settings, command: &str, confirmed: bool) -> Outcome {
 }
 
 pub fn test_key(key: &str) -> String {
+    // Only checks the models list (no generation, no Helium ping):
+    // verifies the key works and the Live model is available on it.
     if key.trim().is_empty() { return "No key entered.".into(); }
-    let body = r#"{"contents":[{"parts":[{"text":"Reply with exactly: OK"}]}]}"#;
-    let url = format!("https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent?key={}", key.trim());
-    match https_post(&url, body, 30) {
-        Ok(resp) => { let t = extract_text(&resp);
-            if t.contains("OK") { "Key works. Helium answered OK.".into() }
-            else { format!("Key test failed: {}", resp.chars().take(300).collect::<String>()) } }
+    let url = format!("https://generativelanguage.googleapis.com/v1beta/models?key={}&pageSize=200", key.trim());
+    let mut cmd = Proc::new("curl");
+    #[cfg(windows)] cmd.creation_flags(0x08000000);
+    match cmd.args(["-s", "-m", "20", &url]).output() {
+        Ok(out) => {
+            let resp = String::from_utf8_lossy(&out.stdout).to_string();
+            if resp.contains("\"error\"") {
+                format!("Key rejected: {}", resp.chars().take(260).collect::<String>())
+            } else if resp.contains("live") {
+                let count = resp.matches("\"name\"").count();
+                format!("Key works. {} models listed, Live models available.", count)
+            } else if resp.contains("\"models\"") {
+                "Key works, but no Live model listed on this key.".into()
+            } else {
+                format!("Key test unclear: {}", resp.chars().take(260).collect::<String>())
+            }
+        }
         Err(e) => format!("Key test unreachable: {}", e),
     }
 }
